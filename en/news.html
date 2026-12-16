@@ -97,7 +97,7 @@
 <script src="../script.js?v=12"></script>
 <script src="../news-data.js?v=3"></script>
 <script type="module">
-import { supabase, publicImageUrl, formatDate } from '../supabase-config.js?v=3';
+import { fetchNews, fetchNewsById, publicImageUrl, formatDate } from '../api-config.js?v=4';
 
 const grid = document.getElementById('news-grid');
 const empty = document.getElementById('news-empty');
@@ -114,13 +114,7 @@ const STATIC_MEDIA = (window.GTDIB_STATIC_MEDIA || []).map((m, i) => ({
 async function loadNews() {
   let data;
   try {
-    const res = await supabase
-      .from('news')
-      .select('id, title_en, title_az, body_en, body_az, image_path, external_image_url, image_alt_en, image_alt_az, published_at, source_url, kind')
-      .eq('is_published', true)
-      .order('published_at', { ascending: false });
-    if (res.error) throw res.error;
-    data = res.data;
+    data = await fetchNews(50);
   } catch {
     data = null;
   }
@@ -183,11 +177,7 @@ function newsCard(n, isMedia) {
 window.openNewsModal = async function(id) {
   let data = STATIC_NEWS.find(n => String(n.id) === String(id));
   if (!data) {
-    const res = await supabase
-      .from('news')
-      .select('title_en, title_az, body_en, body_az, image_path, external_image_url, image_alt_en, image_alt_az, published_at')
-      .eq('id', id).single();
-    data = res.data;
+    data = await fetchNewsById(id);
   }
   if (!data) return;
   const title = data.title_en || data.title_az || '';

@@ -1,11 +1,28 @@
 // Auto-news: Fetches RSS headlines, picks the best one for GTDİB,
 // writes an original article in AZ, creates EN version, and publishes.
-// Runs daily via GitHub Actions.
+// Runs daily via GitHub Actions against the Cloudflare Pages Functions backend.
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'hasanov.anar.2023@gmail.com';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'GtdibNews2026!Az';
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdsZml6Y2dheXFlY252dGZpaGd5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMTAzMDUsImV4cCI6MjEwMzU4NjMwNX0.V9MiUESH7Xu1TG4tadkj9a7_wi-pouLPtv3yYTSEn0I';
+const SITE_BASE_URL = (process.env.SITE_BASE_URL || 'https://gtdib.org').replace(/\/$/, '');
+const ADMIN_PASSWORD = process.env.AUTO_NEWS_ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD) {
+  console.error('FATAL: AUTO_NEWS_ADMIN_PASSWORD is not set');
+  process.exit(1);
+}
+
+function authHeader() {
+  return 'Basic ' + Buffer.from('admin:' + ADMIN_PASSWORD).toString('base64');
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(SITE_BASE_URL + path, {
+    ...opts,
+    headers: { Authorization: authHeader(), ...(opts.headers || {}) },
+  });
+  let body = null;
+  try { body = await res.json(); } catch { /* no json body */ }
+  if (!res.ok) throw new Error(`${path} failed: HTTP ${res.status} ${body && body.error ? body.error : ''}`);
+  return body;
+}
 
 const FEEDS = [
   { name: 'Google News: Erasmus+', lang: 'en', url: 'https://news.google.com/rss/search?q=Erasmus%2B+OR+%22Erasmus+Mundus%22+OR+%22European+Solidarity+Corps%22&hl=en&gl=US&ceid=US:en', category: 'erasmus' },
@@ -331,39 +348,23 @@ async function generateArticle(item) {
 async function main() {
   console.log('=== Auto-News Starting ===');
 
-  // 1. Login to Supabase
-  console.log('Logging in...');
-  const loginRes = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: { 'apikey': ANON_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
-  });
-  const loginData = await loginRes.json();
-  if (!loginData.access_token) {
-    throw new Error(`Login failed: ${loginData.message || 'unknown'}`);
-  }
-  const token = loginData.access_token;
-  console.log('Login OK');
+  // 1. Verify admin credentials + fetch all existing articles in one call
+  //    (also used for dedup: by URL, title, AND image)
+  console.log('Checking admin access...');
+  const existingArticles = await api('/api/admin/news');
+  if (!Array.isArray(existingArticles)) throw new Error('Unexpected admin news response');
+  console.log('Admin access OK');
 
   // 2. Check if already published today
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const checkRes = await fetch(
-    `${SUPABASE_URL}/rest/v1/news?select=id&is_published=eq.true&published_at=gte.${today.toISOString()}`,
-    { headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${token}` } }
-  );
-  const existing = await checkRes.json();
-  if (existing && existing.length >= 1) {
+  const publishedToday = existingArticles.filter(n =>
+    n.is_published && n.published_at && new Date(n.published_at) >= today);
+  if (publishedToday.length >= 1) {
     console.log('Already published today, skipping.');
     return;
   }
 
-  // 2b. Get all existing articles to avoid duplicates (by URL, title, AND image)
-  const existingRes = await fetch(
-    `${SUPABASE_URL}/rest/v1/news?select=title_az,title_en,source_url,external_image_url,image_path`,
-    { headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${token}` } }
-  );
-  const existingArticles = await existingRes.json();
   const existingUrlSet = new Set((existingArticles || []).map(n => (n.source_url || '').toLowerCase()));
   const existingTitles = (existingArticles || []).map(n => (n.title_az || n.title_en || '').toLowerCase());
   const existingImages = new Set((existingArticles || []).map(n => (n.external_image_url || n.image_path || '').toLowerCase()));
@@ -462,16 +463,11 @@ async function main() {
   // 6. Generate article
   article = await generateArticle(picked);
 
-  // 7. Insert into news table
+  // 7. Publish via the admin news endpoint
   console.log('Publishing article...');
-  const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/news`, {
+  const insertData = await api('/api/admin/news', {
     method: 'POST',
-    headers: {
-      'apikey': ANON_KEY,
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Prefer': 'return=representation',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       title_az: article.titleAz,
       title_en: article.titleEn,
@@ -484,15 +480,14 @@ async function main() {
       source_url: picked.link,
       is_published: true,
       published_at: new Date().toISOString(),
+      created_by: 'auto-news',
     }),
   });
-
-  const insertData = await insertRes.json();
-  if (!insertRes.ok) {
+  if (!insertData || !insertData.ok) {
     throw new Error(`Insert failed: ${JSON.stringify(insertData)}`);
   }
 
-  console.log(`Published successfully: ${insertData[0]?.title_az || 'unknown'}`);
+  console.log(`Published successfully: ${article.titleAz}`);
   console.log(`Image: ${imageUrl ? 'yes' : 'none'}`);
   console.log('=== Auto-News Complete ===');
 }

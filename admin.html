@@ -152,8 +152,6 @@ body { background: var(--bg); }
 <div id="loginView" class="login-card">
   <h1>İdarə paneli</h1>
   <p class="sub">Xəbərləri yayımlamaq üçün daxil olun</p>
-  <label for="email">E-poçt</label>
-  <input type="text" id="email" autocomplete="username">
   <label for="password">Şifrə</label>
   <input type="password" id="password" autocomplete="current-password">
   <div class="login-error" id="loginError"></div>
@@ -169,29 +167,7 @@ body { background: var(--bg); }
       <button class="admin-btn small" onclick="toggleApplications()" id="toggleAppsBtn">📋 Müraciətlər</button>
       <button class="admin-btn small" onclick="toggleFeeds()" id="toggleFeedsBtn">📰 Xəbər mənbələri</button>
       <button class="admin-btn small" onclick="toggleForm()" id="toggleFormBtn">+ Yeni xəbər</button>
-      <button class="admin-btn small" onclick="showPasswordChange()" id="pwBtn">🔑 Şifrə</button>
       <button class="admin-btn small" onclick="doLogout()">Çıxış</button>
-    </div>
-  </div>
-
-  <!-- PASSWORD CHANGE -->
-  <div class="form-card" id="pwCard" style="display:none;">
-    <h2>🔑 Şifrəni dəyiş</h2>
-    <div class="field">
-      <label>Cari şifrə</label>
-      <input type="password" id="curPw" autocomplete="current-password">
-    </div>
-    <div class="field">
-      <label>Yeni şifrə</label>
-      <input type="password" id="newPw" autocomplete="new-password" placeholder="Minimum 6 simvol">
-    </div>
-    <div class="field">
-      <label>Yeni şifrə (təkrar)</label>
-      <input type="password" id="newPw2" autocomplete="new-password">
-    </div>
-    <div class="form-actions">
-      <button class="admin-btn primary" onclick="changePassword()">Şifrəni dəyiş</button>
-      <button class="admin-btn" onclick="document.getElementById('pwCard').style.display='none'">Ləğv et</button>
     </div>
   </div>
 
@@ -338,7 +314,7 @@ body { background: var(--bg); }
     <button class="analytics-tab" onclick="switchAnalyticsTab('posthog', this)" id="tabPosthog">🦔 PostHog</button>
   </div>
 
-  <!-- TAB 1: Page Views (Supabase) -->
+  <!-- TAB 1: Page Views -->
   <div id="analyticsPageviews" class="analytics-tab-content">
     <div class="admin-header" style="border:none;padding-top:0;">
       <div class="actions">
@@ -481,11 +457,10 @@ body { background: var(--bg); }
 
 <script src="script.js?v=12"></script>
 <script type="module">
-import { supabase, publicImageUrl, formatDate, SUPABASE_URL, NEWS_BUCKET } from './supabase-config.js?v=3';
+import { publicImageUrl, formatDate } from './api-config.js?v=4';
 
 const loginView = document.getElementById('loginView');
 const dashView = document.getElementById('dashView');
-let session = null;
 let pickedFile = null;
 let existingImagePath = null;
 let pendingExternalImage = null;
@@ -509,47 +484,49 @@ const GALLERY_IMAGES = [
   { file: 'news-gallery/15-happy-people-community.jpg', label: 'Xoşbəxt icma' },
 ];
 
-// ---- Auth ----
-supabase.auth.onAuthStateChange((_e, s) => {
-  session = s;
-  if (s && s.user) showDashboard();
-  else showLogin();
-});
+// ---- Auth (HTTP Basic against /api/admin/*) ----
+const PW_KEY = 'gtdib-admin-pw';
+function authHeader() {
+  return 'Basic ' + btoa('admin:' + sessionStorage.getItem(PW_KEY));
+}
+async function adminFetch(url, opts = {}) {
+  const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: authHeader() } });
+  let body = null;
+  try { body = await res.json(); } catch { /* no json body */ }
+  if (res.status === 401) { doLogout(); throw new Error('Sessiya bitdi — yenidən daxil olun'); }
+  if (!res.ok) throw new Error((body && body.error) || ('HTTP ' + res.status));
+  return body;
+}
 
 window.doLogin = async function() {
-  const email = document.getElementById('email').value.trim();
   const password = document.getElementById('password').value;
   const errEl = document.getElementById('loginError');
   errEl.textContent = '';
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) errEl.textContent = 'E-poçt və ya şifrə yanlışdır.';
+  if (!password) { errEl.textContent = 'Şifrəni daxil edin.'; return; }
+  sessionStorage.setItem(PW_KEY, password);
+  try {
+    await adminFetch('/api/admin/news');
+    document.getElementById('password').value = '';
+    showDashboard();
+  } catch {
+    sessionStorage.removeItem(PW_KEY);
+    errEl.textContent = 'Şifrə yanlışdır.';
+  }
 };
-window.doLogout = async function() {
-  await supabase.auth.signOut();
+window.doLogout = function() {
+  sessionStorage.removeItem(PW_KEY);
+  showLogin();
 };
 function showLogin() { loginView.style.display='block'; dashView.style.display='none'; document.getElementById('appsView').style.display='none'; document.getElementById('analyticsView').style.display='none'; }
 function showDashboard() { loginView.style.display='none'; dashView.style.display='block'; document.getElementById('appsView').style.display='none'; document.getElementById('analyticsView').style.display='none'; renderGallery(); loadAdminList(); }
 
-// ---- Password Change ----
-window.showPasswordChange = function() {
-  document.getElementById('pwCard').style.display = 'block';
-  document.getElementById('pwCard').scrollIntoView({ behavior: 'smooth' });
-  ['curPw','newPw','newPw2'].forEach(i => document.getElementById(i).value = '');
-};
-window.changePassword = async function() {
-  const cur = document.getElementById('curPw').value;
-  const nw = document.getElementById('newPw').value;
-  const nw2 = document.getElementById('newPw2').value;
-  if (!cur || !nw) { toast('Bütün sahələri doldurun', 'err'); return; }
-  if (nw.length < 6) { toast('Yeni şifrə minimum 6 simvol olmalıdır', 'err'); return; }
-  if (nw !== nw2) { toast('Yeni şifrələr uyğun gəlmir', 'err'); return; }
-  const { error } = await supabase.auth.updateUser({ password: nw });
-  if (error) { toast('Şifrə dəyişdirilmədi: ' + error.message, 'err'); }
-  else {
-    toast('Şifrə uğurla dəyişdirildi ✓', 'ok');
-    document.getElementById('pwCard').style.display = 'none';
+// Restore session if a password is already stored
+(async () => {
+  if (sessionStorage.getItem(PW_KEY)) {
+    try { await adminFetch('/api/admin/news'); showDashboard(); return; } catch { /* fall through to login */ }
   }
-};
+  showLogin();
+})();
 
 // Enter key login
 document.getElementById('password').addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
@@ -676,12 +653,14 @@ window.saveNews = async function(publish) {
 
   let imagePath = existingImagePath;
   if (pickedFile) {
-    const ext = pickedFile.name.split('.').pop();
-    const fname = `${Date.now()}.${ext}`;
-    const { error: upErr } = await supabase.storage.from(NEWS_BUCKET)
-      .upload(fname, pickedFile, { upsert: false });
-    if (upErr) { toast('Şəkil yüklənmədi: ' + upErr.message, 'err'); btn.disabled=false; btn.textContent='✓ Yayımla'; return; }
-    imagePath = fname;
+    const fd = new FormData();
+    fd.append('file', pickedFile);
+    try {
+      const up = await adminFetch('/api/admin/media/upload', { method: 'POST', body: fd });
+      imagePath = up.path;
+    } catch (e) {
+      toast('Şəkil yüklənmədi: ' + e.message, 'err'); btn.disabled=false; btn.textContent='✓ Yayımla'; return;
+    }
   }
 
   const payload = {
@@ -696,17 +675,20 @@ window.saveNews = async function(publish) {
     is_published: publish,
   };
 
+  const jsonOpts = { headers: { 'Content-Type': 'application/json' } };
   if (editId) {
     const dateVal = document.getElementById('publishedAt').value;
     if (dateVal) payload.published_at = new Date(dateVal).toISOString();
-    const { error } = await supabase.from('news').update(payload).eq('id', editId);
-    if (error) { toast('Yenilənmədi: ' + error.message, 'err'); }
-    else { toast(publish ? 'Xəbər yayımlandı ✓' : 'Qaralama saxlanıldı ✓', 'ok'); resetForm(); loadAdminList(); }
+    try {
+      await adminFetch('/api/admin/news/' + encodeURIComponent(editId), { method: 'PUT', ...jsonOpts, body: JSON.stringify(payload) });
+      toast(publish ? 'Xəbər yayımlandı ✓' : 'Qaralama saxlanıldı ✓', 'ok'); resetForm(); loadAdminList();
+    } catch (e) { toast('Yenilənmədi: ' + e.message, 'err'); }
   } else {
-    payload.created_by = session.user.id;
-    const { error } = await supabase.from('news').insert(payload);
-    if (error) { toast('Yaradılmadı: ' + error.message, 'err'); }
-    else { toast(publish ? 'Xəbər yayımlandı ✓' : 'Qaralama saxlanıldı ✓', 'ok'); resetForm(); loadAdminList(); }
+    payload.created_by = 'admin';
+    try {
+      await adminFetch('/api/admin/news', { method: 'POST', ...jsonOpts, body: JSON.stringify(payload) });
+      toast(publish ? 'Xəbər yayımlandı ✓' : 'Qaralama saxlanıldı ✓', 'ok'); resetForm(); loadAdminList();
+    } catch (e) { toast('Yaradılmadı: ' + e.message, 'err'); }
   }
   btn.disabled = false; btn.textContent = '✓ Yayımla';
 };
@@ -714,11 +696,12 @@ window.saveNews = async function(publish) {
 // ---- List ----
 async function loadAdminList() {
   const list = document.getElementById('adminList');
-  const { data, error } = await supabase
-    .from('news')
-    .select('id, title_az, title_en, image_path, external_image_url, is_published, published_at, created_at, expires_at')
-    .order('created_at', { ascending: false });
-  if (error) { list.innerHTML = '<div class="loading-inline">Xəta: ' + error.message + '</div>'; return; }
+  let data;
+  try {
+    data = await adminFetch('/api/admin/news');
+  } catch (e) {
+    list.innerHTML = '<div class="loading-inline">Xəta: ' + escapeHtml(e.message) + '</div>'; return;
+  }
   if (!data || data.length === 0) {
     list.innerHTML = '<div class="loading-inline">Hələ xəbər yoxdur. Yuxarıdakı formdan ilk xəbəri əlavə edin.</div>';
     document.getElementById('newsStats').textContent = '';
@@ -755,28 +738,33 @@ async function loadAdminList() {
 }
 
 window.togglePublish = async function(id, publish) {
-  const { error } = await supabase.from('news').update({ is_published: publish }).eq('id', id);
-  if (error) toast('Xəta: ' + error.message, 'err');
-  else { toast(publish ? 'Yayımlandı ✓' : 'Gizlədildi', 'ok'); loadAdminList(); }
+  try {
+    await adminFetch('/api/admin/news/' + encodeURIComponent(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_published: publish }) });
+    toast(publish ? 'Yayımlandı ✓' : 'Gizlədildi', 'ok'); loadAdminList();
+  } catch (e) { toast('Xəta: ' + e.message, 'err'); }
 };
 
 window.deleteNews = async function(id) {
   if (!confirm('Bu xəbəri silmək istədiyinizə əminsiniz?')) return;
-  const { error } = await supabase.from('news').delete().eq('id', id);
-  if (error) toast('Silinmədi: ' + error.message, 'err');
-  else { toast('Silindi', 'ok'); loadAdminList(); }
+  try {
+    await adminFetch('/api/admin/news/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('Silindi', 'ok'); loadAdminList();
+  } catch (e) { toast('Silinmədi: ' + e.message, 'err'); }
 };
 
 window.deleteAllNews = async function() {
   if (!confirm('BÜTÜN xəbərləri silmək istədiyinizə əminsiniz? Bu geri qaytarıla bilməz!')) return;
   if (!confirm('Son xəbərdarlıq: Həqiqətən hamısını silim?')) return;
-  const { error } = await supabase.from('news').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-  if (error) toast('Silinmədi: ' + error.message, 'err');
-  else { toast('Bütün xəbərlər silindi', 'ok'); loadAdminList(); }
+  try {
+    await adminFetch('/api/admin/news?all=1', { method: 'DELETE' });
+    toast('Bütün xəbərlər silindi', 'ok'); loadAdminList();
+  } catch (e) { toast('Silinmədi: ' + e.message, 'err'); }
 };
 
 window.editNews = async function(id) {
-  const { data } = await supabase.from('news').select('*').eq('id', id).single();
+  let data;
+  try { data = await adminFetch('/api/admin/news/' + encodeURIComponent(id)); }
+  catch (e) { toast('Yüklənmədi: ' + e.message, 'err'); return; }
   if (!data) return;
   document.getElementById('editId').value = data.id;
   document.getElementById('title_az').value = data.title_az || '';
@@ -1020,21 +1008,19 @@ window.loadApplications = async function(filter = 'all') {
   const list = document.getElementById('appsList');
   list.innerHTML = '<div class="loading-inline">Yüklənir…</div>';
 
-  const queries = [];
-  if (filter === 'all' || filter === 'partner') {
-    queries.push(supabase.from('partner_applications').select('*').order('created_at', { ascending: false })
-      .then(({ data, error }) => ({ type: 'partner', data, error })));
-  }
-  if (filter === 'all' || filter === 'member') {
-    queries.push(supabase.from('member_applications').select('*').order('created_at', { ascending: false })
-      .then(({ data, error }) => ({ type: 'member', data, error })));
-  }
+  const types = [];
+  if (filter === 'all' || filter === 'partner') types.push('partner');
+  if (filter === 'all' || filter === 'member') types.push('member');
 
-  const results = await Promise.all(queries);
   let all = [];
-  for (const r of results) {
-    if (r.error) { list.innerHTML = '<div class="loading-inline">Xəta: ' + escapeHtml(r.error.message) + '</div>'; return; }
-    (r.data || []).forEach(row => all.push({ ...row, _type: r.type }));
+  try {
+    const results = await Promise.all(types.map(t =>
+      adminFetch('/api/admin/applications?type=' + t).then(rows => ({ type: t, rows }))));
+    for (const r of results) {
+      (r.rows || []).forEach(row => all.push({ ...row, _type: r.type }));
+    }
+  } catch (e) {
+    list.innerHTML = '<div class="loading-inline">Xəta: ' + escapeHtml(e.message) + '</div>'; return;
   }
   all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   appsCache = all;
@@ -1125,23 +1111,24 @@ window.closeAppModal = function() {
 window.saveAppStatus = async function() {
   if (!currentApp) return;
   const newStatus = document.getElementById('appStatusSelect').value;
-  const table = currentApp._type === 'partner' ? 'partner_applications' : 'member_applications';
-  const { error } = await supabase.from(table).update({ status: newStatus }).eq('id', currentApp.id);
-  if (error) { toast('Status yenilənmədi: ' + error.message, 'err'); return; }
-  toast('Status saxlanıldı ✓', 'ok');
-  closeAppModal();
-  loadApplications(appsCurrentFilter);
+  try {
+    await adminFetch('/api/admin/applications/' + encodeURIComponent(currentApp.id) + '?type=' + currentApp._type,
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: newStatus }) });
+    toast('Status saxlanıldı ✓', 'ok');
+    closeAppModal();
+    loadApplications(appsCurrentFilter);
+  } catch (e) { toast('Status yenilənmədi: ' + e.message, 'err'); }
 };
 
 window.deleteApp = async function() {
   if (!currentApp) return;
   if (!confirm('Bu müraciəti silmək istədiyinizə əminsiniz?')) return;
-  const table = currentApp._type === 'partner' ? 'partner_applications' : 'member_applications';
-  const { error } = await supabase.from(table).delete().eq('id', currentApp.id);
-  if (error) { toast('Silinmədi: ' + error.message, 'err'); return; }
-  toast('Müraciət silindi', 'ok');
-  closeAppModal();
-  loadApplications(appsCurrentFilter);
+  try {
+    await adminFetch('/api/admin/applications/' + encodeURIComponent(currentApp.id) + '?type=' + currentApp._type, { method: 'DELETE' });
+    toast('Müraciət silindi', 'ok');
+    closeAppModal();
+    loadApplications(appsCurrentFilter);
+  } catch (e) { toast('Silinmədi: ' + e.message, 'err'); }
 };
 
 let toastTimer;
@@ -1190,12 +1177,27 @@ window.loadAnalytics = async function(days = 30) {
   const cards = document.getElementById('analyticsCards');
   cards.innerHTML = '<div class="loading-inline">Yüklənir…</div>';
 
-  const { data, error } = await supabase.rpc('get_analytics_stats', { p_days: days });
-  if (error) {
-    cards.innerHTML = '<div class="loading-inline">Xəta: ' + escapeHtml(error.message) + '</div>';
+  let s;
+  try {
+    s = await adminFetch('/api/admin/analytics/stats?p_days=' + days);
+  } catch (e) {
+    cards.innerHTML = '<div class="loading-inline">Xəta: ' + escapeHtml(e.message) + '</div>';
     return;
   }
-  const s = data || {};
+  s = s || {};
+  // Normalize the stats endpoint shape to the field names used below
+  s = {
+    today_views: s.today ? s.today.views : 0,
+    today_unique: s.today ? s.today.unique : 0,
+    total_views: s.period ? s.period.views : 0,
+    unique_visitors: s.period ? s.period.unique : 0,
+    daily_counts: (s.daily || []).map(d => ({ date: d.day, views: d.views })),
+    top_pages: (s.top_pages || []).map(p => ({ path: p.path, count: p.views })),
+    top_countries: (s.top_countries || []).map(c => ({ country: c.country, count: c.views })),
+    top_referrers: (s.top_referrers || []).map(r => ({ referrer: r.referrer, count: r.views })),
+    device_breakdown: (s.devices || []).map(d => ({ device: d.device, count: d.views })),
+    recent_views: s.recent || [],
+  };
   const todayV = s.today_views || 0;
   const todayU = s.today_unique || 0;
   const totalV = s.total_views || 0;

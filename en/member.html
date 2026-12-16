@@ -200,10 +200,6 @@
 
 <script src="../script.js?v=12"></script>
 <script type="module">
-import { supabase, SUPABASE_URL } from '../supabase-config.js?v=3';
-
-const FN_URL = `${SUPABASE_URL}/functions/v1/notify-application`;
-
 window.submitMember = async function() {
   const get = (id) => document.getElementById(id).value.trim();
   const errEl = document.getElementById('formError');
@@ -235,31 +231,28 @@ window.submitMember = async function() {
   btn.disabled = true;
   btn.textContent = 'Sending…';
 
-  const { error: dbErr } = await supabase.from('member_applications').insert({
-    full_name: data.full_name,
-    email: data.email,
-    phone: data.phone || null,
-    city: data.city || null,
-    birth_year: data.birth_year,
-    areas_of_interest: data.areas_of_interest || null,
-    motivation: data.motivation || null,
-  });
+  // Store via Pages Function (email notification is sent server-side, best-effort)
+  let ok = false, errMsg = '';
+  try {
+    const res = await fetch('/api/applications/member', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) ok = true;
+    else errMsg = body.error || ('HTTP ' + res.status);
+  } catch (e) {
+    errMsg = (e && e.message) || String(e);
+  }
 
-  if (dbErr) {
-    errEl.textContent = 'Application not saved: ' + dbErr.message;
+  if (!ok) {
+    errEl.textContent = 'Application not saved: ' + errMsg;
     errEl.style.display = 'block';
     btn.disabled = false;
     btn.textContent = 'Submit application →';
     return;
   }
-
-  try {
-    await fetch(FN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-  } catch (e) { /* email failure is non-fatal */ }
 
   document.getElementById('formWrap').style.display = 'none';
   document.getElementById('successView').style.display = 'block';

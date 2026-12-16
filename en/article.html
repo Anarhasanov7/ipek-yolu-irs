@@ -82,7 +82,7 @@
 <script src="../script.js?v=12"></script>
 <script src="../news-data.js?v=3"></script>
 <script type="module">
-import { supabase, publicImageUrl, formatDate } from '../supabase-config.js?v=3';
+import { fetchNewsById, publicImageUrl, formatDate } from '../api-config.js?v=4';
 
 const params = new URLSearchParams(location.search);
 const articleId = params.get('id');
@@ -97,14 +97,14 @@ async function loadArticle() {
     return;
   }
 
-  const { data, error } = await supabase
-    .from('news')
-    .select('id, title_az, title_en, body_az, body_en, image_path, external_image_url, image_alt_az, image_alt_en, published_at, source_url')
-    .eq('id', articleId)
-    .eq('is_published', true)
-    .single();
+  let data = null;
+  try {
+    data = await fetchNewsById(articleId);
+  } catch {
+    data = null;
+  }
 
-  if (error || !data) {
+  if (!data) {
     showError();
     return;
   }
@@ -173,7 +173,7 @@ async function loadArticle() {
   document.getElementById('article-body').style.display = 'block';
 }
 
-// Media archive entries are static — render without Supabase.
+// Media archive entries are static — render without an API call.
 function renderMedia(i) {
   const m = (window.GTDIB_STATIC_MEDIA || [])[i];
   if (!m) return showError();

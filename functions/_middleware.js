@@ -1,9 +1,5 @@
-// Cloudflare Pages Function middleware — anonymous page view tracking
+// Cloudflare Pages Function middleware — anonymous page view tracking into D1.
 // Privacy-friendly: no cookies, no PII, IP hashed daily (can't track across days).
-// Synchronous with timeout: adds ~50-100ms but ensures tracking completes.
-
-const SUPABASE_URL = 'https://glfizcgayqecnvtfihgy.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdsZml6Y2dheXFlY252dGZpaGd5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMTAzMDUsImV4cCI6MjEwMzU4NjMwNX0.V9MiUESH7Xu1TG4tadkj9a7_wi-pouLPtv3yYTSEn0I';
 
 const STATIC_EXTS = /\.(css|js|jpg|jpeg|png|gif|svg|ico|webp|woff|woff2|ttf|eot|otf|txt|xml|map|webmanifest|pdf|zip|mp4|webm|avif)$/i;
 const BOT_UA = /bot|crawler|spider|googlebot|bingbot|yandexbot|facebookexternalhit|twitterbot|linkedinbot|telegrambot|whatsapp|preview/i;
@@ -35,7 +31,7 @@ function normalizeReferrer(referrer) {
   }
 }
 
-async function trackPageView(request) {
+async function trackPageView(request, env) {
   const url = new URL(request.url);
   const pathname = url.pathname;
 
@@ -65,33 +61,21 @@ async function trackPageView(request) {
     } catch {}
   }
 
-  const body = JSON.stringify({ path, country, referrer, device, visitor_hash: visitorHash });
+  const insert = env.DB
+    .prepare('INSERT INTO page_views (path, country, referrer, device, visitor_hash) VALUES (?, ?, ?, ?, ?)')
+    .bind(path, country, referrer, device, visitorHash)
+    .run();
 
-  // Race the fetch against a 2s timeout so tracking never blocks the page for too long
-  const fetchPromise = fetch(SUPABASE_URL + '/rest/v1/page_views', {
-    method: 'POST',
-    headers: {
-      'apikey': SUPABASE_ANON_KEY,
-      'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-      'Content-Type': 'application/json',
-      'Prefer': 'return=minimal',
-    },
-    body,
-  });
-
-  const timeoutPromise = new Promise(resolve => setTimeout(() => resolve('timeout'), 2000));
-  const result = await Promise.race([fetchPromise, timeoutPromise]);
-  if (result === 'timeout') return 'timeout';
-  if (result && result.status) return 'insert-' + result.status;
-  return 'insert-ok';
+  // Race against a 2s timeout so tracking never blocks the page for too long
+  const timeout = new Promise(resolve => setTimeout(() => resolve('timeout'), 2000));
+  const result = await Promise.race([insert.then(() => 'ok'), timeout]);
+  return 'insert-' + result;
 }
 
 export async function onRequest(context) {
-  // Track synchronously with 2s timeout — never blocks more than 2s
   try {
-    await trackPageView(context.request);
+    await trackPageView(context.request, context.env);
   } catch {}
 
-  // Pass through to static content
   return context.next();
 }

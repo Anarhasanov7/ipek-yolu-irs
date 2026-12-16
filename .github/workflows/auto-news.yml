@@ -18,7 +18,8 @@ jobs:
       - name: Run auto-news
         id: auto-news
         env:
-          SUPABASE_URL: https://glfizcgayqecnvtfihgy.supabase.co
+          SITE_BASE_URL: https://gtdib.org
+          AUTO_NEWS_ADMIN_PASSWORD: ${{ secrets.AUTO_NEWS_ADMIN_PASSWORD }}
         run: |
           node .github/scripts/auto-news.mjs 2>&1 | tee /tmp/output.txt
           echo "result<<EOF" >> $GITHUB_OUTPUT
@@ -26,12 +27,18 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
         continue-on-error: true
 
+      - name: Cleanup expired news
+        if: always()
+        env:
+          SITE_BASE_URL: https://gtdib.org
+          AUTO_NEWS_ADMIN_PASSWORD: ${{ secrets.AUTO_NEWS_ADMIN_PASSWORD }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Basic $(printf 'admin:%s' "$AUTO_NEWS_ADMIN_PASSWORD" | base64)" https://gtdib.org/api/admin/cleanup || echo "cleanup failed (non-fatal)"
+
       - name: Regenerate news sitemap
         if: always()
         env:
-          SUPABASE_URL: https://glfizcgayqecnvtfihgy.supabase.co
-          ADMIN_EMAIL: hasanov.anar.2023@gmail.com
-          ADMIN_PASSWORD: GtdibNews2026!Az
+          SITE_BASE_URL: https://gtdib.org
         run: node .github/scripts/generate-sitemap.mjs
 
       - name: Commit updated sitemap

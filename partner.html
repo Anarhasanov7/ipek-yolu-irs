@@ -211,10 +211,6 @@
 
 <script src="script.js?v=12"></script>
 <script type="module">
-import { supabase, SUPABASE_URL } from './supabase-config.js?v=3';
-
-const FN_URL = `${SUPABASE_URL}/functions/v1/notify-application`;
-
 window.submitPartner = async function() {
   const get = (id) => document.getElementById(id).value.trim();
   const errEl = document.getElementById('formError');
@@ -247,34 +243,28 @@ window.submitPartner = async function() {
   btn.disabled = true;
   btn.textContent = 'Göndərilir…';
 
-  // 1. Store in database (anon INSERT via RLS)
-  const { error: dbErr } = await supabase.from('partner_applications').insert({
-    org_name: data.org_name,
-    country: data.country,
-    contact_name: data.contact_name,
-    email: data.email,
-    phone: data.phone || null,
-    website: data.website || null,
-    mission: data.mission || null,
-    collaboration_interest: data.collaboration_interest || null,
-  });
+  // Store via Pages Function (email notification is sent server-side, best-effort)
+  let ok = false, errMsg = '';
+  try {
+    const res = await fetch('/api/applications/partner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok) ok = true;
+    else errMsg = body.error || ('HTTP ' + res.status);
+  } catch (e) {
+    errMsg = (e && e.message) || String(e);
+  }
 
-  if (dbErr) {
-    errEl.textContent = 'Müraciət qeyd olunmadı: ' + dbErr.message;
+  if (!ok) {
+    errEl.textContent = 'Müraciət qeyd olunmadı: ' + errMsg;
     errEl.style.display = 'block';
     btn.disabled = false;
     btn.textContent = 'Müraciəti göndər →';
     return;
   }
-
-  // 2. Send email notification (best-effort — data is already stored)
-  try {
-    await fetch(FN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-  } catch (e) { /* email failure is non-fatal */ }
 
   // 3. Show success
   document.getElementById('formWrap').style.display = 'none';

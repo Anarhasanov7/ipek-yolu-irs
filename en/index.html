@@ -279,15 +279,15 @@
 
 <script src="../script.js?v=12"></script>
 <script type="module">
-import { supabase, publicImageUrl, formatDate } from '../supabase-config.js?v=3';
+import { fetchNews, publicImageUrl, formatDate } from '../api-config.js?v=4';
 
 const strip = document.getElementById('homeNewsStrip');
-const { data } = await supabase
-  .from('news')
-  .select('id, title_en, title_az, body_en, body_az, image_path, external_image_url, image_alt_en, image_alt_az, published_at')
-  .eq('is_published', true)
-  .order('published_at', { ascending: false })
-  .limit(3);
+let data = null;
+try {
+  data = await fetchNews(3);
+} catch {
+  data = null;
+}
 
 if (!data || data.length === 0) {
   strip.innerHTML = '<div class="news-strip-empty">No news yet.</div>';
