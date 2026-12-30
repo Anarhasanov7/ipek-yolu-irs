@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
+    <loc>https://gtdib.org/article.html?id=08fac371-91fd-44bc-b988-e3f347ca5902</loc>
+    <lastmod>2026-12-30</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://gtdib.org/en/article.html?id=08fac371-91fd-44bc-b988-e3f347ca5902</loc>
+    <lastmod>2026-12-30</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://gtdib.org/article.html?id=f16e0e44-f566-4c88-9ccb-325dc246ce42</loc>
     <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
